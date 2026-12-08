@@ -7,11 +7,11 @@
   - Depends(get_db) 로 요청마다 DB 세션을 열고 닫는다.
   - 메모 CRUD:  POST 생성 / GET 조회 / PUT 수정 / DELETE 삭제
 
-DB 선택
-  기본값은 파일 하나로 동작하는 SQLite(memo.db) 입니다. 설치할 것이 없습니다.
-  MySQL 을 쓰려면 실행 전에 환경 변수를 지정하세요. (DB 와 계정은 미리 만들어 둡니다)
-    PowerShell:  $env:DATABASE_URL = "mysql+pymysql://funcoding:funcoding@localhost/my_memo_app"
-    mac/Linux :  export DATABASE_URL="mysql+pymysql://funcoding:funcoding@localhost/my_memo_app"
+MySQL 준비 (처음 한 번 · 프로젝트 루트의 setup_mysql.sql 참고)
+  DB  : my_memo_app      계정 : hyundai / hyundai
+  다른 계정·DB 를 쓰려면 실행 전에 환경 변수로 바꿉니다.
+    PowerShell:  $env:DATABASE_URL = "mysql+pymysql://아이디:비번@localhost:3306/DB이름?charset=utf8mb4"
+    mac/Linux :  export DATABASE_URL="mysql+pymysql://아이디:비번@localhost:3306/DB이름?charset=utf8mb4"
 
 실행
   uvicorn main:app --reload   →  http://127.0.0.1:8000/docs 에서 직접 호출해 보기
@@ -32,13 +32,17 @@ templates = Jinja2Templates(directory="templates")
 
 # ---------------------------------------------------------------
 # DB 연결 설정 (완성되어 있음)
+#   mysql+pymysql : MySQL 에 PyMySQL 드라이버로 접속,  charset=utf8mb4 : 한글·이모지 저장
+#   pool_pre_ping : 오래 쉬어서 끊긴 연결을 자동으로 다시 맺음
 #   engine       : DB 와 실제로 통신하는 객체 (연결 풀 관리)
 #   SessionLocal : 요청마다 '작업 단위(세션)'를 만들어 주는 공장
 #   Base         : 모든 모델 클래스의 부모. Base 를 상속하면 테이블이 된다
 # ---------------------------------------------------------------
-DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./memo.db")
-connect_args = {"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {}
-engine = create_engine(DATABASE_URL, connect_args=connect_args)
+DATABASE_URL = os.getenv(
+    "DATABASE_URL",
+    "mysql+pymysql://hyundai:hyundai@localhost:3306/my_memo_app?charset=utf8mb4",
+)
+engine = create_engine(DATABASE_URL, pool_pre_ping=True)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
 
@@ -55,7 +59,8 @@ class Memo(Base):
     # ===== TODO: 이 부분을 완성하세요 (위 설명의 순서를 따라가세요) =====
     id = Column(Integer, primary_key=True, index=True)
     # TODO: title(String 100), content(String 1000) 컬럼을 추가하세요
-
+    title = Column(String(100))
+    content = Column(String(1000))
 
 # ---------------------------------------------------------------
 # [STEP 2] 스키마: 요청/응답 데이터의 모양 (Pydantic)
@@ -67,24 +72,25 @@ class Memo(Base):
 # ---------------------------------------------------------------
 class MemoCreate(BaseModel):
     # ===== TODO: 이 부분을 완성하세요 (위 설명의 순서를 따라가세요) =====
-    pass  # TODO: title: str, content: str
-
+    # TODO: title: str, content: str
+    title: str
+    content: str
 
 class MemoUpdate(BaseModel):
     # ===== TODO: 이 부분을 완성하세요 (위 설명의 순서를 따라가세요) =====
-    pass  # TODO: title: str | None = None, content: str | None = None
+    # TODO: title: str | None = None, content: str | None = None
+    title: str | None = None
+    content: str | None = None
 
-
-class MemoOut(BaseModel):
+class MemoOut(BaseModel): # 응답용 파이댄틱 스키마
     model_config = ConfigDict(from_attributes=True)
+    # DB에서 꺼내온 컬럼 값들을 JSON형태로 바꾸기 위해서 설정
     id: int
     title: str
     content: str
 
-
 # 정의한 모델대로 테이블 생성 (이미 있으면 그대로 둠)
 Base.metadata.create_all(bind=engine)
-
 
 # ---------------------------------------------------------------
 # [STEP 3] DB 세션 의존성
@@ -93,32 +99,41 @@ Base.metadata.create_all(bind=engine)
 #       try:     yield db
 #       finally: db.close()
 #   라우트 함수에서  db: Session = Depends(get_db)  로 받아 씁니다.
+# raise NotImplementedError("STEP 3: SessionLocal() 을 yield 하고 finally 에서 close")
 # ---------------------------------------------------------------
 def get_db():
     # ===== TODO: 이 부분을 완성하세요 (위 설명의 순서를 따라가세요) =====
-    raise NotImplementedError("STEP 3: SessionLocal() 을 yield 하고 finally 에서 close")
-
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
 
 # ---------------------------------------------------------------
 # [STEP 4] 메모 생성   POST /memos/   body: {"title": "...", "content": "..."}
 #   new_memo = Memo(title=memo.title, content=memo.content)
 #   db.add(new_memo) → db.commit() → db.refresh(new_memo)  (id 가 채워짐)
 #   return new_memo   (response_model=MemoOut 가 JSON 으로 변환)
+#   raise NotImplementedError("STEP 4: 메모 생성")
 # ---------------------------------------------------------------
 @app.post("/memos/", response_model=MemoOut)
 def create_memo(memo: MemoCreate, db: Session = Depends(get_db)):
     # ===== TODO: 이 부분을 완성하세요 (위 설명의 순서를 따라가세요) =====
-    raise NotImplementedError("STEP 4: 메모 생성")
-
+    new_memo = Memo(title=memo.title, content=memo.content)
+    db.add(new_memo)
+    db.commit()
+    db.refresh(new_memo)
+    return new_memo
 
 # ---------------------------------------------------------------
 # [STEP 5] 메모 목록   GET /memos/
 #   return db.query(Memo).all()
+#   raise NotImplementedError("STEP 5: 전체 메모 조회")
 # ---------------------------------------------------------------
 @app.get("/memos/", response_model=list[MemoOut])
 def list_memos(db: Session = Depends(get_db)):
     # ===== TODO: 이 부분을 완성하세요 (위 설명의 순서를 따라가세요) =====
-    raise NotImplementedError("STEP 5: 전체 메모 조회")
+    return db.query(Memo).all()
 
 
 # ---------------------------------------------------------------
@@ -126,22 +141,40 @@ def list_memos(db: Session = Depends(get_db)):
 #   db_memo = db.query(Memo).filter(Memo.id == memo_id).first()
 #   없으면 raise HTTPException(status_code=404, detail="메모를 찾을 수 없습니다")
 #   memo.title / memo.content 가 None 이 아닌 것만 바꾸고 commit → refresh → return
+#   raise NotImplementedError("STEP 6: 메모 수정")
 # ---------------------------------------------------------------
 @app.put("/memos/{memo_id}", response_model=MemoOut)
 def update_memo(memo_id: int, memo: MemoUpdate, db: Session = Depends(get_db)):
     # ===== TODO: 이 부분을 완성하세요 (위 설명의 순서를 따라가세요) =====
-    raise NotImplementedError("STEP 6: 메모 수정")
+    db_memo = db.query(Memo).filter(Memo.id == memo_id).first()
+    if db_memo is None:
+        raise HTTPException(status_code=404, detail="메모를 찾을 수 없습니다(수정)")
+
+    if memo.title is not None:
+        db_memo.title = memo.title
+    if memo.content is not None:
+        db_memo.content = memo.content
+    db.commit()
+    db.refresh(db_memo)
+    return db_memo
 
 
 # ---------------------------------------------------------------
 # [STEP 7] 메모 삭제   DELETE /memos/{memo_id}
 #   없으면 404, 있으면 db.delete(db_memo) → db.commit()
 #   return {"message": "메모가 삭제되었습니다"}
+#   raise NotImplementedError("STEP 7: 메모 삭제")
 # ---------------------------------------------------------------
 @app.delete("/memos/{memo_id}")
 def delete_memo(memo_id: int, db: Session = Depends(get_db)):
     # ===== TODO: 이 부분을 완성하세요 (위 설명의 순서를 따라가세요) =====
-    raise NotImplementedError("STEP 7: 메모 삭제")
+    db_memo = db.query(Memo).filter(Memo.id == memo_id).first()
+    if db_memo is None:
+        raise HTTPException(status_code=404, detail="메모를 찾을 수 없습니다(삭제)")
+
+    db.delete(db_memo)
+    db.commit()
+    return {"message": "메모가 삭제되었습니다"}
 
 
 # ---------------------------------------------------------------
